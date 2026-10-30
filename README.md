@@ -4,6 +4,8 @@ Live sensor dashboard for the **TENSTAR TS-ESP32-S3** board — pressure history
 
 > **Full product name:** *TS-ESP32-S3 Development Board With 1.14 Inch TFT Display With BMP280 and QMI8658C Sensor Learn to Program ESP32 S3 For Arduino*
 
+![TENSTAR TS-ESP32-S3 front and back](docs/board-front-back.png)
+
 ---
 
 ## Hardware
@@ -59,6 +61,23 @@ Internal: GPIO21=TFT_RST (active LOW)  GPIO34=unconnected
 
 **Adafruit-only hardware (absent on clone)**: STEMMA QT connector (JST SH 4-pin I2C breakout), onboard battery fuel gauge IC (LC709203 or MAX17048 at I2C 0x0B/0x36).  
 **Avoid**: GPIO 19/20 (USB D−/D+), GPIO 43/44 (UART0 TX/RX)
+
+### Board dimensions
+
+Vendor spec: 50.8 mm × 22.9 mm, 9 g, USB-C and PH2.0-2P battery connector on the
+top edge. Pin rows along both long edges (2.54 mm), plus castellated pads.
+
+---
+
+## Documentation
+
+| What | Where |
+|---|---|
+| **Vendor documentation** (transcribed listing, spec table, vendor pinout, power interface, Arduino/CircuitPython setup — plus where it contradicts the real hardware) | [`docs/VENDOR-DOC.md`](docs/VENDOR-DOC.md) |
+| Product-description graphic, full size | [`docs/vendor-product-description.avif`](docs/vendor-product-description.avif) · [JPG copy](docs/vendor-product-description.jpg) |
+| Vendor user manual (plain text) | [`Inspirations/Datasheet.txt`](Inspirations/Datasheet.txt) |
+| Adafruit Feather ESP32-S3 TFT schematic (reference design this board clones) | [`Inspirations/adafruit_products_FS3TFT_sch.png`](Inspirations/adafruit_products_FS3TFT_sch.png) |
+| AliExpress listing | <https://de.aliexpress.com/i/1005006590631744.html> |
 
 ---
 
