@@ -216,14 +216,28 @@ monitor_speed = 115200
 
 ### Reset after flashing without pressing RST
 
-This firmware stays in download mode after the flash and `scripts/post_upload_delay.py` only waits for COM3 — pressing **RST** is still required. The same board is flashed button-free in [`mrred2k/rtk-esp32s3`](https://github.com/mrred2k/rtk-esp32s3) (`s3/replay/tools/flash_wsl.sh`): flash with `--after no-reset`, then a second esptool call with `--after watchdog-reset` resets the chip over USB-Serial-JTAG (that project is ESP-IDF, but the flag is host-side esptool and works with the Arduino/PlatformIO upload too):
+The board stays in the ROM download loader after `write-flash --after no_reset`
+(`upload_flags` in `platformio.ini`). `scripts/post_upload_delay.py` therefore
+resets the chip itself once the flash is done — no button:
 
 ```bash
-esptool --chip esp32s3 -p COM4 --before usb-reset --after no-reset write-flash ...
-esptool --chip esp32s3 -p COM4 --before usb-reset --after watchdog-reset flash-id   # reset, no flash
+esptool --chip esp32s3 -p COM4 --before no-reset --after watchdog-reset flash-id
 ```
 
-The firmware there also waits 4 s after reset before printing, because USB-Serial-JTAG loses everything sent before the host opens the port — worth copying if the first serial lines matter.
+`flash-id` only resets, it writes nothing; the OSError(22) esptool prints at the
+end is the USB port re-enumerating and is expected. Measured on the board: loader
+on COM9, app back on COM8 after the call. If the reset ever fails, the script
+falls back to the old "press RST" message and keeps waiting for the app port.
+
+Entering the loader in the first place still needs the 1200-baud touch on the
+running app (that is what the pre-upload hook does, COM8 → COM9 here); a plain
+`esptool --before usb-reset` does not reach the chip while TinyUF2 app firmware
+owns the USB port.
+
+The same sequence is used in [`mrred2k/rtk-esp32s3`](https://github.com/mrred2k/rtk-esp32s3)
+(`s3/replay/tools/flash_wsl.sh`). That firmware waits 4 s after reset before
+printing because USB CDC loses everything sent before the host opens the port —
+worth copying if the first serial lines matter.
 
 ## VS Code Tasks
 

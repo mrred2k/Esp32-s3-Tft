@@ -1,4 +1,6 @@
 Import("env")
+import os
+import subprocess
 import time
 import sys
 import serial
@@ -47,8 +49,46 @@ def before_upload(source, target, env):
     else:
         print(f"[pre-upload] ERROR: Neither {NORMAL_PORT} nor {BOOTLOADER_PORT} found!")
 
+def esptool_watchdog_reset(env):
+    """Reset the chip out of the ROM loader without pressing RST.
+
+    `flash-id` with --after watchdog-reset only resets; nothing is written.
+    Verified on the board: loader on COM9 -> app back on COM8. The OSError(22)
+    at the end of the esptool run is expected (the USB port re-enumerates).
+    """
+    port = (env.subst("$UPLOAD_PORT") or "").strip()
+    if not port:
+        print("[post-upload] no $UPLOAD_PORT, skipping watchdog reset")
+        return False
+    py = env.subst("$PYTHONEXE")
+    pkg = ""
+    try:
+        pkg = env.PioPlatform().get_package_dir("tool-esptoolpy") or ""
+    except Exception as e:
+        print(f"[post-upload] cannot locate tool-esptoolpy: {e}")
+    esptool = os.path.join(pkg, "esptool.py") if pkg else ""
+    if not esptool or not os.path.exists(esptool):
+        print("[post-upload] esptool.py not found, skipping watchdog reset")
+        return False
+    cmd = [py, esptool, "--chip", "esp32s3", "--port", port,
+           "--before", "no-reset", "--after", "watchdog-reset", "flash-id"]
+    print(f"\n[post-upload] resetting chip via esptool watchdog-reset on {port} (no RST press)")
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        out = (res.stdout or "") + (res.stderr or "")
+    except Exception as e:
+        print(f"[post-upload] watchdog reset failed to run: {e}")
+        return False
+    for line in out.strip().splitlines()[-3:]:
+        print(f"[post-upload]   {line}")
+    return "watchdog" in out.lower()
+
 def after_upload(source, target, env):
-    print(f"\n[post-upload] Flash done! Press RST on the board, then the monitor will open.")
+    reset_ok = esptool_watchdog_reset(env)
+    if reset_ok:
+        print("[post-upload] Flash done! Chip was reset by watchdog - no RST press needed.")
+    else:
+        print("[post-upload] Flash done! Press RST on the board if the app does not start.")
     print(f"[post-upload] Waiting for {NORMAL_PORT} to appear (max {TIMEOUT_S}s)...")
     elapsed = wait_for_port(NORMAL_PORT)
     if elapsed is not None:
