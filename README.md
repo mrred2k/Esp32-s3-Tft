@@ -84,7 +84,7 @@ top edge. Pin rows along both long edges (2.54 mm), plus castellated pads.
 ## Features
 
 ### Pressure graph (page 0)
-BMP280 polled at 50 Hz, 237-sample ring buffer (≈ 4.7 s history).
+BMP280 polled on a 20 ms timer, 237-sample ring buffer. The loop paces the timer, so the real period was measured at **26.7 ms** (37.6 Hz, NO_BLE build) → ≈ 6.3 s of history per buffer, not the 4.7 s a 50 Hz assumption gives. The graph draws one vertical line per second, placed from the stored sample timestamps (`histTimeMs[]`) rather than from an assumed rate; window max `max:` and span `r:` are shown next to the unit.
 Auto-scaled per frame; minimum visible range 0.05 hPa so a stable sensor shows a flat line instead of noise.
 
 ### IMU graphs (pages 1 / 2)
