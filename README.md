@@ -57,7 +57,7 @@ Internal: GPIO21=TFT_RST (active LOW)  GPIO34=unconnected
 **LED_BUILTIN (GPIO 13)**: A physical LED is present on this clone but has a high series resistor — visibly dim. Confirmed via firmware blink test.  
 **Internal pins (not on headers)**:
 - GPIO 21 — the Adafruit variant names this `TFT_I2C_POWER` (LDO enable). On the TENSTAR clone it is wired directly to the **TFT RST line** (active LOW). Pulling it LOW immediately resets the ST7789 controller (white flash + redraw); it does not cut power to the display or the I2C bus. The firmware drives it HIGH at startup and must not pull it LOW during normal operation.
-  *Open point:* the independent ESP-IDF BSP in `gabfec/tenstar_s3_sensor` also drives this pin HIGH, but calls it `TFT_I2C_POWER` ("display, sensors and STEMMA QT power"). Both firmwares work because the pin is only ever driven high. Not re-measured since; an I2C scan with GPIO21 held LOW would settle it (sensors answering = it is not a rail switch). In `src/main.cpp` the pin is still named `NEO_PWR_PIN` — leftover from the early Adafruit assumption.
+  Confirmed on the board: with GPIO21 held LOW for 1 s, the I2C scan still finds both sensors (0x6B QMI8658, 0x77 BMP280) — it is not a rail switch, so the ESP-IDF BSP in `gabfec/tenstar_s3_sensor` (which calls the pin `TFT_I2C_POWER`) mislabels it and only works because it drives the pin high and never low. In `src/main.cpp` the pin is still named `NEO_PWR_PIN` — leftover from the early Adafruit assumption, harmless (it is driven HIGH once in `setup()`).
 - GPIO 34 — the Adafruit variant names this `NEOPIXEL_POWER`. On the TENSTAR clone it is **unconnected**. The NeoPixel runs on permanent 3.3 V with no software power switch.
 
 **Adafruit-only hardware (absent on clone)**: STEMMA QT connector (JST SH 4-pin I2C breakout), onboard battery fuel gauge IC (LC709203 or MAX17048 at I2C 0x0B/0x36).  
@@ -104,7 +104,7 @@ All three channels overlay on a shared 54 px plot with a single auto-scale.
 ### Sprite-buffered rendering
 The graph zone is rendered into a `TFT_eSprite` allocated from **heap** (~30 KB), then pushed as a single SPI burst.
 This eliminates the clear→redraw flash that appears when writing to the display directly at 50 Hz.
-(The board has 2 MB QSPI PSRAM, but this build does not depend on it: the 30 KB sprite fits in internal RAM as well. `platformio.ini` currently requests the octal variant `qio_opi` — the in-package PSRAM is quad, the matching Arduino variant is `qio_qspi`; not re-flashed, see *Flash / RAM*.)
+(The board has 2 MB QSPI PSRAM; the 30 KB sprite fits in internal RAM either way. `platformio.ini` now selects `qio_qspi` (see *Flash / RAM*).)
 
 ### BLE Environmental Sensing Service *(BLE builds only — omitted when `-DNO_BLE`)*
 Advertises as `ESP32S3-XXXX` (last 4 MAC hex digits).
@@ -171,7 +171,7 @@ Scale: accel `/ 4096` → g, gyro `/ 64` → dps.
 | With BLE | ~98% (1.41 MB) | ~27% |
 | NO_BLE (`-DNO_BLE`) | ~58% (835 KB) | ~21% |
 
-Available: 1.44 MB Flash, 374 KB internal RAM, 2 MB QSPI (quad) PSRAM in-package (2 MiB usable, measured in the ESP-IDF build of the same board with `CONFIG_SPIRAM_MODE_QUAD`). This build does not need it. Open point: `platformio.ini` sets `board_build.arduino.memory_type = qio_opi`, i.e. the octal PSRAM variant, while the chip's PSRAM is quad — the matching variant is `qio_qspi` (the boards.txt default for `adafruit_feather_esp32s3_tft`, plus `-DBOARD_HAS_PSRAM`). The earlier reading of 0 KB PSRAM at runtime fits that mismatch, but it has not been re-measured.
+Available: 1.44 MB Flash, 374 KB internal RAM, 2 MB QSPI (quad) PSRAM in-package. This build does not need it. Memory type resolved on hardware: with `board_build.arduino.memory_type = qio_opi` (octal variant) `ESP.getPsramSize()` reports **0 bytes**; with `qio_qspi` (the boards.txt default for `adafruit_feather_esp32s3_tft`, plus `-DBOARD_HAS_PSRAM`) it reports **2,095,103 bytes**. `platformio.ini` was switched to `qio_qspi`; the ESP-IDF build of the same board measures the same 2 MiB with `CONFIG_SPIRAM_MODE_QUAD`.
 Large consumers: BLE stack (~580 KB flash when enabled), TFT_eSPI (~120 KB flash),
 graph sprite 237×65×2 bytes = ~30 KB heap, IMU ring buffer 6×237×4 bytes = ~5.5 KB heap.
 
