@@ -138,7 +138,7 @@ Everything here is measured on the actual board; details and evidence in the
 | BMP280/QMI8658 `INT1` on GPIO 3 | INT1 goes to the I2C SMBA (alert) line, not to any GPIO — see [QMI8658 at 0x7E](../README.md#known-quirks--gotchas) |
 | `NEOPIXEL_POWER` pin exists | Pin (`GPIO34` on the Adafruit original) is unconnected; the WS2812 sits on permanent 3.3 V |
 | `TFT_I2C_POWER` (GPIO21) gates the display/I2C rail | GPIO21 is wired to the **TFT reset** line instead; it resets the ST7789 but cuts no power |
-| 2 MB PSRAM available by default | PSRAM is in-package but only enabled with `qio_opi`; TFT_eSPI falls back to heap |
+| 2 MB PSRAM available by default | PSRAM is in-package (2 MB QSPI/quad, not octal) but only enabled when the build requests it; this sketch does not need it (see README, Flash / RAM) |
 | "No bootstrap pins" | GPIO 0/3/45/46 are strapping pins, 19/20 are USB, 43/44 are UART0 |
 | CP210x/CH340 driver needed | No USB-serial bridge on the board at all |
 | Adafruit Feather TFT header block (`GPIO38 CS`, `39 DC`, `40 RST`, `41 BL`, `42 INT`, `43 SDA`, `44 SCL`, `45 VCC`, `46 GND`) | Copied from the Adafruit schematic; not the wiring of this board — the real display wiring is `CS=7 DC=39 RST=40 BL=45`, I2C `SDA=42 SCL=41` |
