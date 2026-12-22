@@ -379,17 +379,28 @@ void draw_imu_graphs(bool isAccel) {
   graphSpr.fillSprite(TFT_BLACK);
   graphSpr.setTextSize(1);
 
-  // ── Shared scale: find min/max across all 3 channels ─────────────────────
+  // ── Shared scale: min/max over the last SCALE_WINDOW_MS only ─────────────
+  // The plot shows the whole buffer (~6.3 s), but scaling over all of it means
+  // one fast flick flattens every slow rotation that follows for seconds.
+  // Scale and "max:" therefore only look at the newest 2.5 s.
+  constexpr uint32_t SCALE_WINDOW_MS = 2500;
+  uint16_t iScale = 0;                        // first sample inside the window
+  if (imuHistCnt > 0) {
+    uint32_t tNew = histTimeMs[imuHistCnt - 1];
+    iScale = imuHistCnt - 1;
+    while (iScale > 0 && (uint32_t)(tNew - histTimeMs[iScale - 1]) <= SCALE_WINDOW_MS) iScale--;
+  }
   float minV =  1e9f, maxV = -1e9f;
   for (int ch = 0; ch < 3; ch++) {
-    for (uint16_t i = 0; i < imuHistCnt; i++) {
+    for (uint16_t i = iScale; i < imuHistCnt; i++) {
       float v = imuHist[base + ch][i];
       if (v < minV) minV = v;
       if (v > maxV) maxV = v;
     }
   }
-  // Minimum visible band so a still sensor doesn't collapse to a dot
-  float half = isAccel ? 0.5f : 20.0f;
+  if (minV > maxV) { minV = 0.0f; maxV = 0.0f; }   // no samples yet
+  // Minimum visible band: 12 dps (gyro, noise is ±3) / 1 g span (accel)
+  float half = isAccel ? 0.5f : 6.0f;
   float mid  = (maxV + minV) * 0.5f;
   if ((maxV - minV) < half * 2.0f) { minV = mid - half; maxV = mid + half; }
   float range = maxV - minV;
@@ -419,7 +430,7 @@ void draw_imu_graphs(bool isAccel) {
   // after a movement, unlike the 50 Hz instant values.
   float peak = 0.0f;
   for (int ch = 0; ch < 3; ch++)
-    for (uint16_t i = 0; i < imuHistCnt; i++) {
+    for (uint16_t i = iScale; i < imuHistCnt; i++) {
       float a = fabsf(imuHist[base + ch][i]);
       if (a > peak) peak = a;
     }
