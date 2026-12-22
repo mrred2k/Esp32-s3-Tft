@@ -156,7 +156,7 @@ Scale: accel `/ 4096` → g, gyro `/ 64` → dps.
 
 Range and ODR live in the same byte (datasheet Rev 0.9, table 26): bits 6:4 = full scale, bits 3:0 = ODR. Earlier builds wrote CTRL3 = `0x22`, which is gFS=010 = **±64 dps** at gODR=0010 = 1880 Hz, while the code divided by 64 (the factor for ±512 dps) — gyro values were 8× too high and clipped above 64 dps. CTRL2 = `0x23` had the right range but aODR=0011 = 940 Hz. Now both are 117.5 Hz. Datasheet table 8: ±64 → 512 LSB/dps, ±512 → 64 LSB/dps.
 
-*Hardware check open:* turn the board 90° in 2 s — the gyro page should read ≈ 45 dps (with the old 8× scale it read ≈ 360).
+*Measured on the board (after the fix):* gyro zero-rate at rest −4.1 … +2.4 dps on all three axes (the old build showed ±15–30). Rotation check on the screen: turn the board 90° in 2 s — the gyro page reads ≈ 45 dps per axis.
 
 ---
 

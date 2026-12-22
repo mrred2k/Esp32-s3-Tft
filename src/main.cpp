@@ -338,9 +338,11 @@ void draw_pressure_graph() {
 // All 3 channels overlay on the same plot — one shared auto-scale.
 void draw_imu_graphs(bool isAccel) {
   if (!graphSprOk) return;
-  constexpr uint8_t GY_TOP = 10;   // same geometry as pressure graph
+  // Vertical layout: y=0..15 big values (textSize 2), y=16..23 unit + range
+  // (textSize 1), y=24..64 plot
+  constexpr uint8_t GY_TOP = 24;
   constexpr uint8_t GY_BOT = 64;
-  constexpr uint8_t GH     = GY_BOT - GY_TOP;   // 54 px
+  constexpr uint8_t GH     = GY_BOT - GY_TOP;   // 40 px
 
   static const uint16_t COLORS_G[3] = { TFT_RED,    TFT_GREEN,  TFT_CYAN    };
   static const uint16_t COLORS_A[3] = { TFT_ORANGE, TFT_YELLOW, TFT_MAGENTA };
@@ -369,22 +371,31 @@ void draw_imu_graphs(bool isAccel) {
   if ((maxV - minV) < half * 2.0f) { minV = mid - half; maxV = mid + half; }
   float range = maxV - minV;
 
-  // ── Label row (top): "Gx +12.3  Gy +0.1  Gz -2.7" in each channel colour ─
-  uint8_t lx = 1;
+  // ── Value row (top, textSize 2 = 12 px chars): "Gx+12 Gy-3 Gz+45" ────────
+  // Gyro as whole dps (e.g. "+12"), accel with one decimal ("+0.9") so the
+  // three fields fit the 237 px sprite width.
+  graphSpr.setTextSize(2);
+  int16_t lx = 1;
   for (int ch = 0; ch < 3; ch++) {
+    char buf[16];
+    if (imuHistCnt > 0) {
+      float v = imuHist[base + ch][imuHistCnt - 1];
+      if (isAccel) snprintf(buf, sizeof(buf), "%s%+.1f", labels[ch], v);
+      else         snprintf(buf, sizeof(buf), "%s%+.0f", labels[ch], v);
+    } else {
+      snprintf(buf, sizeof(buf), "%s---", labels[ch]);
+    }
     graphSpr.setTextColor(colors[ch], TFT_BLACK);
-    if (imuHistCnt > 0)
-      lx += graphSpr.drawString(
-              String(labels[ch]) + String(imuHist[base+ch][imuHistCnt-1], 1),
-              lx, 0);
-    else
-      lx += graphSpr.drawString(String(labels[ch]) + "---", lx, 0);
+    lx += graphSpr.drawString(buf, lx, 0);
     lx += 4;  // small gap between labels
   }
+  graphSpr.setTextSize(1);
 
-  // Range annotation top-right
+  // Unit + range annotation (second row, small)
   graphSpr.setTextColor(TFT_DARKGREY, TFT_BLACK);
-  graphSpr.setCursor(152, 0);
+  graphSpr.setCursor(1, 16);
+  graphSpr.print(isAccel ? "g" : "dps");
+  graphSpr.setCursor(200, 16);
   graphSpr.printf("r:%.1f", range);
 
   // Dim zero-line (at the value that maps to midpoint)
@@ -469,6 +480,9 @@ void setup() {
   Serial.printf("Chip  : %s @ %d MHz\n", ESP.getChipModel(), getCpuFrequencyMhz());
   Serial.printf("MAC   : %s\n", macBuf);
   Serial.printf("BLE   : %s\n", bleBuf);
+  Serial.printf("PSRAM : %u bytes size, %u bytes free (heap %u)\n",
+                (unsigned)ESP.getPsramSize(), (unsigned)ESP.getFreePsram(),
+                (unsigned)ESP.getFreeHeap());
 
   // I2C + BMP280
   i2c_scan();
@@ -832,12 +846,13 @@ void loop() {
                   graphPage == 0 ? "hPa" : graphPage == 1 ? "Gyr" : "Acc",
                   neoEnabled ? "on" : "off", lastTemp, lastHpa);
     if (imuOk) {
-      Serial.printf(" | Acc:%+.2f%+.2f%+.2f g | Gyr:%+.0f%+.0f%+.0f dps",
+      Serial.printf(" | Acc:%+.2f%+.2f%+.2f g | Gyr:%+.1f%+.1f%+.1f dps",
                     imuAx, imuAy, imuAz, imuGx, imuGy, imuGz);
       Serial.printf(" | aMag:%.3f ema:%.3f mv:%d idle:%lums dim:%d",
                     lastAMag, amagEma, (int)lastMoving,
                     (unsigned long)(now - lastMotionMs), (int)blDimmed);
     }
+    Serial.printf(" | chip:%.1f\xB0" "C", temperatureRead());
     Serial.println();
   }
 }
