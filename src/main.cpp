@@ -371,19 +371,20 @@ void draw_imu_graphs(bool isAccel) {
   if ((maxV - minV) < half * 2.0f) { minV = mid - half; maxV = mid + half; }
   float range = maxV - minV;
 
-  // ── Value row (top, textSize 2 = 12 px chars): "Gx+12 Gy-3 Gz+45" ────────
-  // Gyro as whole dps (e.g. "+12"), accel with one decimal ("+0.9") so the
-  // three fields fit the 237 px sprite width.
+  // ── Value row (top, textSize 2 = 12 px chars): "Gx+004 Gy-003 Gz+045" ────
+  // Fixed field width so nothing shifts when a value changes digit count:
+  // gyro "%+04.0f" -> always 4 chars (+004 / -004 / +512, full scale is ±512),
+  // accel "%+04.1f" -> "+0.9" (4 chars up to ±8.0 g, the full scale).
   graphSpr.setTextSize(2);
   int16_t lx = 1;
   for (int ch = 0; ch < 3; ch++) {
     char buf[16];
     if (imuHistCnt > 0) {
       float v = imuHist[base + ch][imuHistCnt - 1];
-      if (isAccel) snprintf(buf, sizeof(buf), "%s%+.1f", labels[ch], v);
-      else         snprintf(buf, sizeof(buf), "%s%+.0f", labels[ch], v);
+      if (isAccel) snprintf(buf, sizeof(buf), "%s%+04.1f", labels[ch], v);
+      else         snprintf(buf, sizeof(buf), "%s%+04.0f", labels[ch], v);
     } else {
-      snprintf(buf, sizeof(buf), "%s---", labels[ch]);
+      snprintf(buf, sizeof(buf), "%s----", labels[ch]);
     }
     graphSpr.setTextColor(colors[ch], TFT_BLACK);
     lx += graphSpr.drawString(buf, lx, 0);
@@ -391,12 +392,12 @@ void draw_imu_graphs(bool isAccel) {
   }
   graphSpr.setTextSize(1);
 
-  // Unit + range annotation (second row, small)
+  // Unit + range annotation (second row, small; range fixed width 4)
   graphSpr.setTextColor(TFT_DARKGREY, TFT_BLACK);
   graphSpr.setCursor(1, 16);
   graphSpr.print(isAccel ? "g" : "dps");
-  graphSpr.setCursor(200, 16);
-  graphSpr.printf("r:%.1f", range);
+  graphSpr.setCursor(192, 16);
+  graphSpr.printf("r:%4.0f", range);
 
   // Dim zero-line (at the value that maps to midpoint)
   int16_t zeroY = GY_BOT - (int16_t)((0.0f - minV) / range * GH + 0.5f);
