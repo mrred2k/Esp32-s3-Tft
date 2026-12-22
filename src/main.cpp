@@ -25,7 +25,7 @@
 //   MOSI=35  SCLK=36  CS=7  DC=39  RST=40  BL=45 (LEDC PWM)
 //
 // I2C bus   : SDA=42  SCL=41
-//   0x6B  QMI8658  –  6-axis IMU (accel + gyro)//             config: ±8 g / ±512 dps, ODR ~119 Hz, raw I2C (no library)//   0x77  BMP280   –  barometric pressure + temperature
+//   0x6B  QMI8658  –  6-axis IMU (accel + gyro)//             config: ±8 g / ±512 dps, ODR 117.5 Hz (6DOF), raw I2C (no library)//   0x77  BMP280   –  barometric pressure + temperature
 //   0x7E  SMBus Alert Response Address (ARA) – NOT a separate chip.
 //
 //   About 0x7E / SMBus ARA:
@@ -118,9 +118,9 @@ char     bleBuf[16];   // "ESP32S3-E430\0"
 
 // ── QMI8658 IMU ───────────────────────────────────────────────────────────────
 // Raw I2C driver — no library. Chip at 0x6B (WHO_AM_I = 0x05).
-// Accel ±8 g  → scale 1/4096 g/LSB
-// Gyro  ±512 dps → scale 1/64   dps/LSB
-// Both at ODR ~119 Hz; we read every loop (~92 Hz).
+// Accel ±8 g   (CTRL2 aFS=010) → sensitivity 16384/2^2 = 4096 LSB/g
+// Gyro  ±512 dps (CTRL3 gFS=101) → sensitivity 2048/2^5 = 64 LSB/dps
+// Both ODR nibble 110 = 117.5 Hz in 6DOF; we read every loop (~92 Hz).
 namespace QMI {
   constexpr uint8_t ADDR = 0x6B;
 
@@ -147,8 +147,11 @@ namespace QMI {
     delay(15);         // datasheet: ≥10 ms for reset to complete
 
     wreg(0x02, 0x40);  // CTRL1: I2C, address auto-increment
-    wreg(0x03, 0x23);  // CTRL2: accel ±8 g, ODR 119 Hz
-    wreg(0x04, 0x22);  // CTRL3: gyro ±512 dps, ODR 119 Hz
+    // CTRL2: aFS[6:4] = 010 → ±8 g, aODR[3:0] = 0110 → 117.5 Hz (datasheet Rev 0.9, table 26)
+    wreg(0x03, 0x26);  // accel ±8 g, ODR 117.5 Hz
+    // CTRL3: gFS[6:4] = 101 → ±512 dps, gODR[3:0] = 0110 → 117.5 Hz
+    // (0x22 was gFS=010 = ±64 dps @ 1880 Hz, i.e. 8x wrong scale + clipping)
+    wreg(0x04, 0x56);  // gyro ±512 dps, ODR 117.5 Hz
     wreg(0x08, 0x03);  // CTRL7: enable accel + gyro
     // Note: INT1 is on SMBA (I2C alert line, 0x7E), not connected to any ESP32-S3 GPIO.
     // Any-Motion Detection (CTRL9 cmd 0x08 / CTRL8 0x02) removed.
@@ -171,7 +174,7 @@ namespace QMI {
     ax = raw[0] / 4096.0f;  // g
     ay = raw[1] / 4096.0f;
     az = raw[2] / 4096.0f;
-    gx = raw[3] / 64.0f;    // dps
+    gx = raw[3] / 64.0f;    // dps (±512 dps full scale)
     gy = raw[4] / 64.0f;
     gz = raw[5] / 64.0f;
     return true;

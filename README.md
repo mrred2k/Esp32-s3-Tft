@@ -112,7 +112,7 @@ moving = |aMag - ema| > 0.05 g
 ```
 The EMA (α = 0.02, ~1 s time-constant) only advances while still, so it tracks whatever the sensor's resting bias actually is. **This matters:** the QMI8658 on this board reads ~1.09 g at rest, not 1.0 g — comparing against a fixed 1.0 g constant keeps `moving = true` permanently and the display never dims.
 
-Gyro is intentionally excluded from dim logic — gyro zero-rate noise on this chip is ~15–30 dps, which is unpredictable and would prevent dimming regardless of motion threshold.
+Gyro is intentionally excluded from dim logic. The ~15–30 dps zero-rate noise noted earlier was measured with the 8×-too-high gyro scale; the real value is ~2–4 dps (datasheet noise density 15 mdps/√Hz), still noisier and less predictable than accel magnitude, so accel stays the motion source.
 
 ### Button
 | Press | Action |
@@ -145,14 +145,18 @@ Registers written at init:
 |---|---|---|
 | 0x0A CTRL9 | 0xFF | Soft-reset (runs first, 15 ms wait) |
 | 0x02 CTRL1 | 0x40 | I2C, address auto-increment |
-| 0x03 CTRL2 | 0x23 | Accel ±8 g, ODR 119 Hz |
-| 0x04 CTRL3 | 0x22 | Gyro ±512 dps, ODR 119 Hz |
+| 0x03 CTRL2 | 0x26 | Accel ±8 g (aFS=010), ODR 117.5 Hz (aODR=0110) |
+| 0x04 CTRL3 | 0x56 | Gyro ±512 dps (gFS=101), ODR 117.5 Hz (gODR=0110) |
 | 0x08 CTRL7 | 0x03 | Enable accel + gyro |
 
 The soft-reset is essential: the QMI8658 has its own power rail and does **not** reset when the ESP32 resets. If a previous firmware left CTRL9 in a mid-command state, the sensor outputs zeros until power-cycled — unless a soft-reset is issued at boot.
 
 12-byte burst read from 0x35 (accel XYZ then gyro XYZ, all little-endian int16).
 Scale: accel `/ 4096` → g, gyro `/ 64` → dps.
+
+Range and ODR live in the same byte (datasheet Rev 0.9, table 26): bits 6:4 = full scale, bits 3:0 = ODR. Earlier builds wrote CTRL3 = `0x22`, which is gFS=010 = **±64 dps** at gODR=0010 = 1880 Hz, while the code divided by 64 (the factor for ±512 dps) — gyro values were 8× too high and clipped above 64 dps. CTRL2 = `0x23` had the right range but aODR=0011 = 940 Hz. Now both are 117.5 Hz. Datasheet table 8: ±64 → 512 LSB/dps, ±512 → 64 LSB/dps.
+
+*Hardware check open:* turn the board 90° in 2 s — the gyro page should read ≈ 45 dps (with the old 8× scale it read ≈ 360).
 
 ---
 
