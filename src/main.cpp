@@ -25,7 +25,7 @@
 //   MOSI=35  SCLK=36  CS=7  DC=39  RST=40  BL=45 (LEDC PWM)
 //
 // I2C bus   : SDA=42  SCL=41
-//   0x6B  QMI8658  –  6-axis IMU (accel + gyro)//             config: ±8 g / ±512 dps, ODR ~119 Hz, raw I2C (no library)//   0x77  BMP280   –  barometric pressure + temperature
+//   0x6B  QMI8658  –  6-axis IMU (accel + gyro)//             config: ±8 g / ±512 dps, ODR 117.5 Hz (6DOF), raw I2C (no library)//   0x77  BMP280   –  barometric pressure + temperature
 //   0x7E  SMBus Alert Response Address (ARA) – NOT a separate chip.
 //
 //   About 0x7E / SMBus ARA:
@@ -118,9 +118,9 @@ char     bleBuf[16];   // "ESP32S3-E430\0"
 
 // ── QMI8658 IMU ───────────────────────────────────────────────────────────────
 // Raw I2C driver — no library. Chip at 0x6B (WHO_AM_I = 0x05).
-// Accel ±8 g  → scale 1/4096 g/LSB
-// Gyro  ±512 dps → scale 1/64   dps/LSB
-// Both at ODR ~119 Hz; we read every loop (~92 Hz).
+// Accel ±8 g   (CTRL2 aFS=010) → sensitivity 16384/2^2 = 4096 LSB/g
+// Gyro  ±512 dps (CTRL3 gFS=101) → sensitivity 2048/2^5 = 64 LSB/dps
+// Both ODR nibble 110 = 117.5 Hz in 6DOF; we read every loop (~92 Hz).
 namespace QMI {
   constexpr uint8_t ADDR = 0x6B;
 
@@ -147,8 +147,11 @@ namespace QMI {
     delay(15);         // datasheet: ≥10 ms for reset to complete
 
     wreg(0x02, 0x40);  // CTRL1: I2C, address auto-increment
-    wreg(0x03, 0x23);  // CTRL2: accel ±8 g, ODR 119 Hz
-    wreg(0x04, 0x22);  // CTRL3: gyro ±512 dps, ODR 119 Hz
+    // CTRL2: aFS[6:4] = 010 → ±8 g, aODR[3:0] = 0110 → 117.5 Hz (datasheet Rev 0.9, table 26)
+    wreg(0x03, 0x26);  // accel ±8 g, ODR 117.5 Hz
+    // CTRL3: gFS[6:4] = 101 → ±512 dps, gODR[3:0] = 0110 → 117.5 Hz
+    // (0x22 was gFS=010 = ±64 dps @ 1880 Hz, i.e. 8x wrong scale + clipping)
+    wreg(0x04, 0x56);  // gyro ±512 dps, ODR 117.5 Hz
     wreg(0x08, 0x03);  // CTRL7: enable accel + gyro
     // Note: INT1 is on SMBA (I2C alert line, 0x7E), not connected to any ESP32-S3 GPIO.
     // Any-Motion Detection (CTRL9 cmd 0x08 / CTRL8 0x02) removed.
@@ -171,7 +174,7 @@ namespace QMI {
     ax = raw[0] / 4096.0f;  // g
     ay = raw[1] / 4096.0f;
     az = raw[2] / 4096.0f;
-    gx = raw[3] / 64.0f;    // dps
+    gx = raw[3] / 64.0f;    // dps (±512 dps full scale)
     gy = raw[4] / 64.0f;
     gz = raw[5] / 64.0f;
     return true;
@@ -183,11 +186,15 @@ float imuAx = 0, imuAy = 0, imuAz = 0;   // g
 float imuGx = 0, imuGy = 0, imuGz = 0;   // dps
 
 // ── Pressure graph ────────────────────────────────────────────────────────────
-// 237 samples × 20 ms/sample ≈ 4.7 s of history, one sample per pixel column
-// IIR X16 replaces oversampling — sensor ODR ~350 Hz, we read at 50 Hz
+// 237 samples, one per pixel column. PRESS_UPDATE_MS = 20 is a timer, but the
+// loop paces it: measured mean 26.7 ms (37.6 Hz) -> ~6.3 s of history.
+// IIR X16 replaces oversampling — sensor ODR ~350 Hz.
+// Second grid lines are placed from histTimeMs[], not from a assumed rate.
 constexpr uint16_t GRAPH_SAMPLES   = 237;
-constexpr uint32_t PRESS_UPDATE_MS = 20;    // 50 Hz
+constexpr uint32_t PRESS_UPDATE_MS = 20;    // timer value, real period ~27 ms
 float    pressHistory[GRAPH_SAMPLES];       // oldest→newest, hPa
+uint32_t histTimeMs[GRAPH_SAMPLES];         // millis() of each stored sample (shared
+                                            // index with pressHistory and imuHist)
 uint16_t pressCnt          = 0;             // valid samples in buffer
 float    lastTemp          = NAN;
 uint32_t lastPressUpdateMs = 0;
@@ -213,6 +220,24 @@ class BLEConnCB : public BLEServerCallbacks {
 // ── Helpers ───────────────────────────────────────────────────────────────────
 void setBacklight(uint8_t brightness) {
   ledcWrite(BL_LEDC_CH, brightness);
+}
+
+// ── 1-second grid for the graph zone ─────────────────────────────────────────
+// The x axis is one pixel per sample and the sample period follows the loop
+// (measured ~27 ms, not 20 ms), so the ticks are placed from the stored
+// timestamps instead of assuming 50 Hz. One vertical line per full second.
+void draw_second_grid(TFT_eSprite& spr, uint16_t cnt, uint16_t xOff,
+                      uint8_t yTop, uint8_t yBot, uint16_t col) {
+  if (cnt < 2 || xOff + cnt > GRAPH_SAMPLES) return;
+  uint32_t newest = histTimeMs[cnt - 1];
+  for (uint16_t i = cnt - 1; i > 0; i--) {
+    uint32_t aNew = newest - histTimeMs[i];        // age of sample i
+    uint32_t aOld = newest - histTimeMs[i - 1];    // age of sample i-1
+    if (aOld / 1000u != aNew / 1000u) {            // second boundary between them
+      int16_t x = (int16_t)(xOff + i);
+      spr.drawFastVLine(x, yTop, (int16_t)(yBot - yTop + 1), col);
+    }
+  }
 }
 
 // ── TFT static frame + info-panel labels ─────────────────────────────────────
@@ -312,6 +337,7 @@ void draw_pressure_graph() {
 
   // Line chart: oldest sample left, newest right
   uint16_t xOff = GRAPH_SAMPLES - pressCnt;   // left-pad if buffer not full
+  draw_second_grid(graphSpr, pressCnt, xOff, GY_TOP, GY_BOT, tft.color565(30, 30, 30));
   int16_t px = -1, py = -1;
   for (uint16_t i = 0; i < pressCnt; i++) {
     int16_t x = (int16_t)(xOff + i);           // sprite x (0-based)
@@ -335,9 +361,11 @@ void draw_pressure_graph() {
 // All 3 channels overlay on the same plot — one shared auto-scale.
 void draw_imu_graphs(bool isAccel) {
   if (!graphSprOk) return;
-  constexpr uint8_t GY_TOP = 10;   // same geometry as pressure graph
+  // Vertical layout: y=0..15 big values (textSize 2), y=16..23 unit + range
+  // (textSize 1), y=24..64 plot
+  constexpr uint8_t GY_TOP = 24;
   constexpr uint8_t GY_BOT = 64;
-  constexpr uint8_t GH     = GY_BOT - GY_TOP;   // 54 px
+  constexpr uint8_t GH     = GY_BOT - GY_TOP;   // 40 px
 
   static const uint16_t COLORS_G[3] = { TFT_RED,    TFT_GREEN,  TFT_CYAN    };
   static const uint16_t COLORS_A[3] = { TFT_ORANGE, TFT_YELLOW, TFT_MAGENTA };
@@ -351,38 +379,71 @@ void draw_imu_graphs(bool isAccel) {
   graphSpr.fillSprite(TFT_BLACK);
   graphSpr.setTextSize(1);
 
-  // ── Shared scale: find min/max across all 3 channels ─────────────────────
+  // ── Shared scale: min/max over the last SCALE_WINDOW_MS only ─────────────
+  // The plot shows the whole buffer (~6.3 s), but scaling over all of it means
+  // one fast flick flattens every slow rotation that follows for seconds.
+  // Scale and "max:" therefore only look at the newest 2.5 s.
+  constexpr uint32_t SCALE_WINDOW_MS = 2500;
+  uint16_t iScale = 0;                        // first sample inside the window
+  if (imuHistCnt > 0) {
+    uint32_t tNew = histTimeMs[imuHistCnt - 1];
+    iScale = imuHistCnt - 1;
+    while (iScale > 0 && (uint32_t)(tNew - histTimeMs[iScale - 1]) <= SCALE_WINDOW_MS) iScale--;
+  }
   float minV =  1e9f, maxV = -1e9f;
   for (int ch = 0; ch < 3; ch++) {
-    for (uint16_t i = 0; i < imuHistCnt; i++) {
+    for (uint16_t i = iScale; i < imuHistCnt; i++) {
       float v = imuHist[base + ch][i];
       if (v < minV) minV = v;
       if (v > maxV) maxV = v;
     }
   }
-  // Minimum visible band so a still sensor doesn't collapse to a dot
-  float half = isAccel ? 0.5f : 20.0f;
+  if (minV > maxV) { minV = 0.0f; maxV = 0.0f; }   // no samples yet
+  // Minimum visible band: 12 dps (gyro, noise is ±3) / 1 g span (accel)
+  float half = isAccel ? 0.5f : 6.0f;
   float mid  = (maxV + minV) * 0.5f;
   if ((maxV - minV) < half * 2.0f) { minV = mid - half; maxV = mid + half; }
   float range = maxV - minV;
 
-  // ── Label row (top): "Gx +12.3  Gy +0.1  Gz -2.7" in each channel colour ─
-  uint8_t lx = 1;
+  // ── Value row (top, textSize 2 = 12 px chars): "Gx+004 Gy-003 Gz+045" ────
+  // Fixed field width so nothing shifts when a value changes digit count:
+  // gyro "%+04.0f" -> always 4 chars (+004 / -004 / +512, full scale is ±512),
+  // accel "%+04.1f" -> "+0.9" (4 chars up to ±8.0 g, the full scale).
+  graphSpr.setTextSize(2);
+  int16_t lx = 1;
   for (int ch = 0; ch < 3; ch++) {
+    char buf[16];
+    if (imuHistCnt > 0) {
+      float v = imuHist[base + ch][imuHistCnt - 1];
+      if (isAccel) snprintf(buf, sizeof(buf), "%s%+04.1f", labels[ch], v);
+      else         snprintf(buf, sizeof(buf), "%s%+04.0f", labels[ch], v);
+    } else {
+      snprintf(buf, sizeof(buf), "%s----", labels[ch]);
+    }
     graphSpr.setTextColor(colors[ch], TFT_BLACK);
-    if (imuHistCnt > 0)
-      lx += graphSpr.drawString(
-              String(labels[ch]) + String(imuHist[base+ch][imuHistCnt-1], 1),
-              lx, 0);
-    else
-      lx += graphSpr.drawString(String(labels[ch]) + "---", lx, 0);
+    lx += graphSpr.drawString(buf, lx, 0);
     lx += 4;  // small gap between labels
   }
+  graphSpr.setTextSize(1);
 
-  // Range annotation top-right
+  // Window peak (max |v| across the 3 channels of this page) — readable
+  // after a movement, unlike the 50 Hz instant values.
+  float peak = 0.0f;
+  for (int ch = 0; ch < 3; ch++)
+    for (uint16_t i = iScale; i < imuHistCnt; i++) {
+      float a = fabsf(imuHist[base + ch][i]);
+      if (a > peak) peak = a;
+    }
+
+  // Unit + peak + range annotation (second row, small; fixed widths)
   graphSpr.setTextColor(TFT_DARKGREY, TFT_BLACK);
-  graphSpr.setCursor(152, 0);
-  graphSpr.printf("r:%.1f", range);
+  graphSpr.setCursor(1, 16);
+  graphSpr.print(isAccel ? "g" : "dps");
+  graphSpr.setCursor(52, 16);
+  if (isAccel) graphSpr.printf("max:%4.1f", peak);
+  else         graphSpr.printf("max:%3.0f", peak);
+  graphSpr.setCursor(192, 16);
+  graphSpr.printf("r:%4.0f", range);
 
   // Dim zero-line (at the value that maps to midpoint)
   int16_t zeroY = GY_BOT - (int16_t)((0.0f - minV) / range * GH + 0.5f);
@@ -398,6 +459,7 @@ void draw_imu_graphs(bool isAccel) {
 
   // ── Draw all 3 lines on the same plot ────────────────────────────────────
   uint16_t xOff = GRAPH_SAMPLES - imuHistCnt;
+  draw_second_grid(graphSpr, imuHistCnt, xOff, GY_TOP, GY_BOT, tft.color565(30, 30, 30));
   for (int ch = 0; ch < 3; ch++) {
     int16_t px = -1, py = -1;
     for (uint16_t i = 0; i < imuHistCnt; i++) {
@@ -466,6 +528,9 @@ void setup() {
   Serial.printf("Chip  : %s @ %d MHz\n", ESP.getChipModel(), getCpuFrequencyMhz());
   Serial.printf("MAC   : %s\n", macBuf);
   Serial.printf("BLE   : %s\n", bleBuf);
+  Serial.printf("PSRAM : %u bytes size, %u bytes free (heap %u)\n",
+                (unsigned)ESP.getPsramSize(), (unsigned)ESP.getFreePsram(),
+                (unsigned)ESP.getFreeHeap());
 
   // I2C + BMP280
   i2c_scan();
@@ -776,14 +841,21 @@ void loop() {
     if (bmpOk) {
       float hpa = bmp.readPressure() / 100.0f;
       lastTemp  = bmp.readTemperature();
-      // Shift-left buffer: append newest sample at the end
+      // Shift-left buffer: append newest sample at the end (+ timestamp)
       if (pressCnt < GRAPH_SAMPLES) {
+        histTimeMs[pressCnt] = now;
         pressHistory[pressCnt++] = hpa;
       } else {
         memmove(&pressHistory[0], &pressHistory[1],
                 (GRAPH_SAMPLES - 1) * sizeof(float));
         pressHistory[GRAPH_SAMPLES - 1] = hpa;
+        memmove(&histTimeMs[0], &histTimeMs[1],
+                (GRAPH_SAMPLES - 1) * sizeof(uint32_t));
+        histTimeMs[GRAPH_SAMPLES - 1] = now;
       }
+#ifdef GYRO_TRACE
+      Serial.printf("G,%lu,%.1f,%.1f,%.1f\n", (unsigned long)now, imuGx, imuGy, imuGz);
+#endif
       // Append IMU sample (6 channels, same 50 Hz rate as pressure)
       {
         float s[6] = { imuAx, imuAy, imuAz, imuGx, imuGy, imuGz };
@@ -829,12 +901,13 @@ void loop() {
                   graphPage == 0 ? "hPa" : graphPage == 1 ? "Gyr" : "Acc",
                   neoEnabled ? "on" : "off", lastTemp, lastHpa);
     if (imuOk) {
-      Serial.printf(" | Acc:%+.2f%+.2f%+.2f g | Gyr:%+.0f%+.0f%+.0f dps",
+      Serial.printf(" | Acc:%+.2f%+.2f%+.2f g | Gyr:%+.1f%+.1f%+.1f dps",
                     imuAx, imuAy, imuAz, imuGx, imuGy, imuGz);
       Serial.printf(" | aMag:%.3f ema:%.3f mv:%d idle:%lums dim:%d",
                     lastAMag, amagEma, (int)lastMoving,
                     (unsigned long)(now - lastMotionMs), (int)blDimmed);
     }
+    Serial.printf(" | chip:%.1f\xB0" "C", temperatureRead());
     Serial.println();
   }
 }
