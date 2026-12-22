@@ -14,7 +14,7 @@ Live sensor dashboard for the **TENSTAR TS-ESP32-S3** board — pressure history
 |---|---|
 | Board | TENSTAR TS-ESP32-S3 (Adafruit Feather ESP32-S3 TFT clone) |
 | Manufacturer | TENSTAR |
-| SoC | ESP32-S3FH4R2 — 240 MHz, 4 MB Flash, **2 MB OPI PSRAM** (bonded in-package; `qio_opi` required to enable) |
+| SoC | ESP32-S3FH4R2 — 240 MHz, 4 MB QSPI Flash, **2 MB QSPI (quad) PSRAM** in-package (Espressif datasheet: `FH4R2` = 4 MB QSPI flash + 2 MB QSPI PSRAM, not octal; `mrred2k/rtk-esp32s3` measures 2 MiB usable with `CONFIG_SPIRAM_MODE_QUAD`) |
 | Display | ST7789 1.14" 135×240 SPI, rotation 3 (landscape) |
 | IMU | QMI8658 6-axis (accel + gyro) at I2C 0x6B |
 | Barometer | BMP280 at I2C 0x77 |
@@ -104,7 +104,7 @@ All three channels overlay on a shared 54 px plot with a single auto-scale.
 ### Sprite-buffered rendering
 The graph zone is rendered into a `TFT_eSprite` allocated from **heap** (~30 KB), then pushed as a single SPI burst.
 This eliminates the clear→redraw flash that appears when writing to the display directly at 50 Hz.
-(The board has 2 MB OPI PSRAM, enabled with `qio_opi`, but this build does not depend on it: the 30 KB sprite fits in internal RAM as well.)
+(The board has 2 MB QSPI PSRAM, but this build does not depend on it: the 30 KB sprite fits in internal RAM as well. `platformio.ini` currently requests the octal variant `qio_opi` — the in-package PSRAM is quad, the matching Arduino variant is `qio_qspi`; not re-flashed, see *Flash / RAM*.)
 
 ### BLE Environmental Sensing Service *(BLE builds only — omitted when `-DNO_BLE`)*
 Advertises as `ESP32S3-XXXX` (last 4 MAC hex digits).
@@ -171,7 +171,7 @@ Scale: accel `/ 4096` → g, gyro `/ 64` → dps.
 | With BLE | ~98% (1.41 MB) | ~27% |
 | NO_BLE (`-DNO_BLE`) | ~58% (835 KB) | ~21% |
 
-Available: 1.44 MB Flash, 374 KB internal RAM, 2 MB OPI PSRAM (enabled via `qio_opi`, not required by this build; an ESP-IDF build of the same board reports 2 MiB usable).
+Available: 1.44 MB Flash, 374 KB internal RAM, 2 MB QSPI (quad) PSRAM in-package (2 MiB usable, measured in the ESP-IDF build of the same board with `CONFIG_SPIRAM_MODE_QUAD`). This build does not need it. Open point: `platformio.ini` sets `board_build.arduino.memory_type = qio_opi`, i.e. the octal PSRAM variant, while the chip's PSRAM is quad — the matching variant is `qio_qspi` (the boards.txt default for `adafruit_feather_esp32s3_tft`, plus `-DBOARD_HAS_PSRAM`). The earlier reading of 0 KB PSRAM at runtime fits that mismatch, but it has not been re-measured.
 Large consumers: BLE stack (~580 KB flash when enabled), TFT_eSPI (~120 KB flash),
 graph sprite 237×65×2 bytes = ~30 KB heap, IMU ring buffer 6×237×4 bytes = ~5.5 KB heap.
 
