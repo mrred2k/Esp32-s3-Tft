@@ -47,8 +47,8 @@ Internal: GPIO21=TFT_RST (active LOW)  GPIO34=unconnected
  SCK  TFT   GPIO36    ─┤           ├─    9   GPIO9   free
   MO  TFT   GPIO35    ─┤           ├─    6   GPIO6   free
   MI  free  GPIO37    ─┤           ├─    5   GPIO5   free
-  RX  free   GPIO1    ─┤           ├─  SCL  GPIO41   → I2C clock
-  TX  free   GPIO2    ─┤           ├─  SDA  GPIO42   → I2C data
+  RX  free   GPIO2    ─┤           ├─  SCL  GPIO41   → I2C clock
+  TX  free   GPIO1    ─┤           ├─  SDA  GPIO42   → I2C data
  DBG  avoid GPIO43    ─┤           ├─  (UART0 TX)
                        └───────────┘
 ```
